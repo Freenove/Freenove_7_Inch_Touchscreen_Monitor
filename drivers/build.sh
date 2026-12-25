@@ -2,9 +2,9 @@
 # Build and install the driver stack for the Freenove 7inch-C DSI panel in one
 # go:
 #
-#   freenove-panel-regulator.ko      - the panel MCU on I2C (GPIOs + backlight)
-#   panel-freenove-ek79007.ko        - DRM panel driver (power-up + DCS init)
-#   vc4-kms-dsi-freenove-panel.dtbo  - device tree overlay
+#   freenove-panel-regulator.ko                   - the FNK0118C panel MCU on I2C (GPIOs + backlight)
+#   panel-freenove-ek79007.ko                     - DRM panel driver (power-up + DCS init)
+#   vc4-kms-dsi-freenove-panel-ek79007.dtbo       - device tree overlay
 #
 # For a Raspberry Pi 3/4/5 on Raspberry Pi OS Bookworm or Trixie:
 #   sudo ./build.sh
@@ -24,10 +24,12 @@ set -e   # stop at the first failing command, so a broken build cannot look like
 # root, and install.py can call it without changing directory first.
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-OVERLAY_SRC="vc4-kms-dsi-freenove-panel.dts"    # the overlay source we compile
-OVERLAY_DTBO="vc4-kms-dsi-freenove-panel.dtbo"  # the compiled form that goes into /boot/firmware/overlays/
+OVERLAY_SRC="vc4-kms-dsi-freenove-panel-ek79007-overlay.dts"  # the overlay source we compile
+OVERLAY_DTBO="vc4-kms-dsi-freenove-panel-ek79007.dtbo"        # the compiled form that goes into /boot/firmware/overlays/
+LEGACY_OVERLAY_DTBO="vc4-kms-dsi-freenove-panel.dtbo"         # previous overlay name, removed on install
 EXTRA_DIR="/lib/modules/$(uname -r)/extra"      # where the running kernel expects add-on modules
 MODULES="panel-freenove-ek79007.ko freenove-panel-regulator.ko"   # what the build produces
+LEGACY_MODULES="panel-freenove-dsi.ko gpio-fnk0118c.ko"  # older modules that claim the same I2C 0x45
 
 # Everything the build leaves behind (.o/.ko/.mod*/modules.order, plus the
 # compiled .dtbo) lands in ./build/ and stays after installation, so a failure
@@ -123,13 +125,18 @@ else
 	fi
 fi
 
-echo "== [2/5] Removing first-generation legacy module =="
-# The other driver written for this panel registers the same I2C 0x45 node, so
-# the two cannot coexist: the MCU would end up bound to whichever loses the
-# race. This has to happen either way, which is why the mode does not skip it.
-if [ -e "${EXTRA_DIR}/panel-freenove-dsi.ko" ]; then
-	sudo rm "${EXTRA_DIR}/panel-freenove-dsi.ko"
-	echo "removed panel-freenove-dsi.ko"
+echo "== [2/5] Removing conflicting modules and the legacy overlay =="
+# Remove older modules that claim the same I2C 0x45 node, and the previous
+# overlay name. Competing copies under updates/ are removed by make install-only.
+for legacy in ${LEGACY_MODULES}; do
+	if [ -e "${EXTRA_DIR}/${legacy}" ]; then
+		sudo rm "${EXTRA_DIR}/${legacy}"
+		echo "removed ${legacy}"
+	fi
+done
+if [ -e "/boot/firmware/overlays/${LEGACY_OVERLAY_DTBO}" ]; then
+	sudo rm "/boot/firmware/overlays/${LEGACY_OVERLAY_DTBO}"
+	echo "removed ${LEGACY_OVERLAY_DTBO}"
 fi
 
 echo "== [3/5] Building and installing kernel modules =="
@@ -172,6 +179,6 @@ fi
 echo "Build artifacts kept in: $(pwd)/${BUILD_DIR}/"
 echo "Please make sure /boot/firmware/config.txt contains:"
 echo "    dtoverlay=vc4-kms-v3d"
-echo "    dtoverlay=vc4-kms-dsi-freenove-panel"
-echo "(DSI0 is used by default; for the DSI1 connector write 'dtoverlay=vc4-kms-dsi-freenove-panel,dsi1')"
+echo "    dtoverlay=vc4-kms-dsi-freenove-panel-ek79007"
+echo "(DSI1 is used by default; for the DSI0 connector write 'dtoverlay=vc4-kms-dsi-freenove-panel-ek79007,dsi0')"
 echo "Then reboot the system."

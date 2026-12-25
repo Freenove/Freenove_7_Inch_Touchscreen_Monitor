@@ -2,7 +2,7 @@
 # panel (EK79007 glass):
 #
 #   panel-freenove-ek79007.ko    - DRM panel driver, power-up order + DCS init
-#   freenove-panel-regulator.ko  - the panel MCU on I2C, GPIOs + backlight
+#   freenove-panel-regulator.ko  - the FNK0118C panel MCU on I2C, GPIOs + backlight
 #
 # On the Pi, kernel headers matching the running kernel are needed first:
 #     sudo apt install raspberrypi-kernel-headers     # Bookworm and earlier
@@ -47,6 +47,19 @@ install-only:
 	# install -d behaves like mkdir -p, so it does not complain when
 	# the directory is already there.
 	sudo install -d /lib/modules/$(shell uname -r)/extra
+	if [ -d /lib/modules/$(shell uname -r)/updates/fnk0118c ]; then \
+		echo "removing /lib/modules/$(shell uname -r)/updates/fnk0118c"; \
+		sudo rm -rf /lib/modules/$(shell uname -r)/updates/fnk0118c; \
+	fi
+	sudo find /lib/modules/$(shell uname -r) -type f \( \
+		-name 'gpio-waveshare-dsi.ko' -o -name 'gpio-waveshare-dsi.ko.*' -o \
+		-name 'panel-freenove-dsi.ko' -o -name 'panel-freenove-dsi.ko.*' -o \
+		-name 'gpio-fnk0118c.ko' -o -name 'gpio-fnk0118c.ko.*' \
+		\) ! -path '/lib/modules/$(shell uname -r)/kernel/*' -print -delete
+	sudo find /lib/modules/$(shell uname -r) -type f \( \
+		-name 'panel-freenove-ek79007.ko' -o -name 'panel-freenove-ek79007.ko.*' -o \
+		-name 'freenove-panel-regulator.ko' -o -name 'freenove-panel-regulator.ko.*' \
+		\) ! -path '/lib/modules/$(shell uname -r)/extra/*' -print -delete
 	sudo install -m 0644 panel-freenove-ek79007.ko /lib/modules/$(shell uname -r)/extra/
 	sudo install -m 0644 freenove-panel-regulator.ko /lib/modules/$(shell uname -r)/extra/
 	sudo depmod -a

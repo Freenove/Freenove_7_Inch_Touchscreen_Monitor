@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * freenove-panel-regulator.c - driver for the MCU on the Freenove
+ * freenove-panel-regulator.c - driver for the MCU on the Freenove FNK0118C
  * "7inch C" DSI panel board (I2C address 0x45). Commented in detail because
  * the protocol behind it is proprietary and documented nowhere public.
  *
@@ -16,9 +16,9 @@
  *   reg 0x96 - backlight PWM duty, 0..255
  *
  * Instead of inventing a private interface for the panel driver, this driver
- * reshapes that protocol into two frameworks the kernel already has:
- *   - a 16-line gpio_chip, so the overlay can write <&panel_mcu 1 0> for
- *     LCD_RESET and the panel driver works with plain gpiod descriptors;
+ * reshapes that protocol into frameworks the kernel already has:
+ *   - a 16-line gpio_chip, so the overlay can describe LCD_RESET and the
+ *     regulator-fixed vdd/avdd supplies with ordinary GPIO references;
  *   - a backlight device around register 0x96, so brightness stays a write
  *     to /sys/class/backlight/<dev>/brightness;
  *   - the optional enable-gpios property, which points back at our own bit 2
@@ -44,6 +44,7 @@
 #include <linux/property.h>		/* device property access */
 #include <linux/regmap.h>		/* regmap_init_i2c(), regmap_write() */
 #include <linux/regulator/driver.h>	/* devm_regulator_register(), struct regulator_desc */
+#include <linux/version.h>		/* LINUX_VERSION_CODE, KERNEL_VERSION() */
 
 /* The register map of the panel MCU. */
 #define FPN_REG_TP		0x94	/* mask bits 15..8 */
@@ -60,7 +61,7 @@
 #define FPN_BIT_LCD_RESET	BIT(1)		/* glass reset, asserted high */
 #define FPN_BIT_BL_EN		BIT(2)		/* backlight power gate */
 #define FPN_BIT_IOVCC		BIT(4)		/* logic supply for the glass */
-#define FPN_BIT_VCC		(BIT(8) | BIT(9))	/* board supply, both bits together */
+#define FPN_BIT_VCC		(BIT(8) | BIT(9))	/* board supply, usable only with both bits set */
 
 /*
  * Driver private state.
@@ -78,8 +79,8 @@
  * enable          - descriptor for the optional BL_EN gate, our own bit 2
  */
 struct freenove_panel_mcu {
-	struct mutex dir_lock;	/* guards direction_state */
-	struct mutex pwr_lock;	/* guards poweron_state and mask writes */
+	struct mutex dir_lock;
+	struct mutex pwr_lock;
 	struct regmap *regmap;
 	u16 poweron_state;
 	u16 direction_state;
@@ -89,10 +90,7 @@ struct freenove_panel_mcu {
 	struct regulator_dev *iovcc_rdev;
 };
 
-/*
- * Byte address, byte value; nothing past 0x96 is reachable through regmap,
- * the identity registers above it are read with i2c_transfer() instead.
- */
+/* Byte address, byte value, nothing past 0x96 reachable through regmap; the identity registers above it are read with i2c_transfer() instead. */
 static const struct regmap_config freenove_panel_regmap_config = {
 	.reg_bits = 8,
 	.val_bits = 8,
@@ -118,10 +116,7 @@ static void freenove_panel_write_state(struct freenove_panel_mcu *state,
  * Everything below works on the shadow mask, never on a hardware read.
  */
 
-/*
- * Marking a line input is bookkeeping only: the bit drives regardless, and
- * get() still answers from the mirror.
- */
+/* Marking a line input is bookkeeping only: the bit drives regardless, and get() still answers from the mirror. */
 static int freenove_panel_gpio_direction_in(struct gpio_chip *gc,
 					    unsigned int offset)
 {
@@ -188,19 +183,41 @@ static int freenove_panel_gpio_get(struct gpio_chip *gc, unsigned int offset)
 }
 
 /*
+ * struct gpio_chip ->set() has changed return type twice: int up to 6.8, void
+ * across 6.9..6.16 ("gpiolib: get rid of the return value of ->set()"), and
+ * int again from 6.17 (the revert lets an I2C GPIO expander report a failed
+ * transfer). Raspberry Pi OS only ever ships one side of each boundary -- 6.6,
+ * then 6.12/6.16, then 6.17/6.18 -- so this window picks the matching
+ * signature on every image the panel targets, with no cast or guesswork.
+ */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 9, 0) && \
+    LINUX_VERSION_CODE <  KERNEL_VERSION(6, 17, 0)
+#define FREENOVE_GPIO_SET_VOID
+#endif
+
+/*
  * Set a line level, the entry point the panel driver uses for its supplies
  * and for reset. Under pwr_lock: take the mirror, flip the one bit, store it
  * back, then push the whole mask over I2C. The GPIO core bounds-checks offset
- * against ngpio before calling, so a line past the last is rejected.
+ * against ngpio before calling, so a line past the last is simply ignored.
  */
+#ifdef FREENOVE_GPIO_SET_VOID
+static void freenove_panel_gpio_set(struct gpio_chip *gc, unsigned int offset,
+				    int value)
+#else
 static int freenove_panel_gpio_set(struct gpio_chip *gc, unsigned int offset,
 				   int value)
+#endif
 {
 	struct freenove_panel_mcu *state = gpiochip_get_data(gc);
 	u16 last_val;
 
 	if (offset >= FPN_NUM_GPIO)
+#ifdef FREENOVE_GPIO_SET_VOID
+		return;
+#else
 		return -EINVAL;
+#endif
 
 	mutex_lock(&state->pwr_lock);
 	last_val = state->poweron_state;
@@ -212,7 +229,9 @@ static int freenove_panel_gpio_set(struct gpio_chip *gc, unsigned int offset,
 	freenove_panel_write_state(state, last_val);
 	mutex_unlock(&state->pwr_lock);
 
+#ifndef FREENOVE_GPIO_SET_VOID
 	return 0;
+#endif
 }
 
 /*
@@ -288,16 +307,14 @@ static int freenove_panel_i2c_read(struct i2c_client *client, u8 reg,
  * that rail is normally only raised by the panel driver's prepare(). On a
  * cold boot the in-tree goodix driver can probe for the touch before IOVCC
  * is up, so its config read returns the chip's power-on defaults (a 4096
- * range instead of this panel's 800x480) and touch works but maps wrong; a
+ * range instead of this panel's 1024x600) and touch works but maps wrong; a
  * warm reboot hides this because the board never lost power, so IOVCC was
  * already on. Exposing bit 4 as a regulator and referencing it from the
  * touch node makes the kernel defer the goodix probe (EPROBE_DEFER) until
  * this driver has probed and the supply is real, removing the race.
  *
- * One bit, two consumers: the panel drives bit 4 through its iovcc-gpios
- * descriptor and the touch enables it through this regulator. Both only ever
- * ask for the bit high while the display is up, and the shadow-mask write is
- * serialised by pwr_lock, so the two paths stay consistent.
+ * Bit 4 is also driven by the overlay regulator-fixed node. Writes stay
+ * serialised by pwr_lock.
  */
 static void freenove_panel_set_bit(struct freenove_panel_mcu *state,
 				   unsigned int bit, bool on)
@@ -354,7 +371,7 @@ static const struct regulator_desc freenove_panel_iovcc_desc = {
 };
 
 /*
- * probe: runs once the panel-mcu@45 node created by the overlay matches our
+ * probe: runs once the gpio@45 node created by the overlay matches our
  * compatible string and the I2C core has made a client out of it.
  *
  * One ordering rule inside this function: the gpio_chip has to be registered
@@ -420,7 +437,7 @@ static int freenove_panel_i2c_probe(struct i2c_client *i2c)
 	state->gc.owner = THIS_MODULE;
 	state->gc.base = -1;			/* -1 asks for a dynamically allocated base */
 	state->gc.ngpio = FPN_NUM_GPIO;
-	state->gc.can_sleep = true;	/* accessors block; consumers may sleep */
+	state->gc.can_sleep = true;		/* the accessors block, consumers must be allowed to sleep */
 	state->gc.get = freenove_panel_gpio_get;
 	state->gc.set = freenove_panel_gpio_set;
 	state->gc.direction_input = freenove_panel_gpio_direction_in;
@@ -467,8 +484,7 @@ static int freenove_panel_i2c_probe(struct i2c_client *i2c)
 		config.driver_data = state;
 
 		state->iovcc_rdev = devm_regulator_register(&i2c->dev,
-							    &freenove_panel_iovcc_desc,
-							    &config);
+					  &freenove_panel_iovcc_desc, &config);
 		if (IS_ERR(state->iovcc_rdev))
 			return dev_err_probe(&i2c->dev,
 					     PTR_ERR(state->iovcc_rdev),
@@ -488,10 +504,7 @@ static void freenove_panel_i2c_remove(struct i2c_client *client)
 	mutex_destroy(&state->pwr_lock);
 }
 
-/*
- * Kill the backlight before reboot, so the panel cannot flash while the
- * display stack is going away.
- */
+/* Kill the backlight before reboot, so the panel cannot flash while the display stack is going away. */
 static void freenove_panel_i2c_shutdown(struct i2c_client *client)
 {
 	struct freenove_panel_mcu *state = i2c_get_clientdata(client);
@@ -500,24 +513,33 @@ static void freenove_panel_i2c_shutdown(struct i2c_client *client)
 }
 
 /*
- * The string has to be the same as the compatible of panel-mcu@45 in
- * vc4-kms-dsi-freenove-panel.dts, otherwise nothing here is ever probed.
+ * The string has to be the same as the compatible of gpio@45 in
+ * vc4-kms-dsi-freenove-panel-ek79007-overlay.dts, otherwise nothing here is
+ * ever probed.
  */
 static const struct of_device_id freenove_panel_dt_ids[] = {
-	{ .compatible = "freenove,panel-mcu" },
+	{ .compatible = "freenove,fnk0118c" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, freenove_panel_dt_ids);
 
+/* For devices created without firmware description, e.g. through sysfs */
+static const struct i2c_device_id fnk0118c_i2c_ids[] = {
+	{ "fnk0118c" },
+	{ }
+};
+MODULE_DEVICE_TABLE(i2c, fnk0118c_i2c_ids);
+
 /* I2C driver object; module_i2c_driver() supplies the init/exit boilerplate. */
 static struct i2c_driver freenove_panel_regulator_driver = {
 	.driver = {
-		.name = "freenove-panel-mcu",
+		.name = "fnk0118c",
 		.of_match_table = freenove_panel_dt_ids,
 	},
 	.probe = freenove_panel_i2c_probe,
 	.remove = freenove_panel_i2c_remove,
 	.shutdown = freenove_panel_i2c_shutdown,
+	.id_table = fnk0118c_i2c_ids,
 };
 module_i2c_driver(freenove_panel_regulator_driver);
 

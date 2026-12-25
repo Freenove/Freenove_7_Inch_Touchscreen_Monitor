@@ -1,0 +1,162 @@
+/*
+ * vc4-kms-dsi-freenove-panel-ek79007-overlay.dts
+ *
+ * Device tree overlay for the Freenove FNK0118C "7inch C" MIPI-DSI panel
+ * (EK79007 glass, 1024x600).
+ *
+ *   freenove-panel-regulator.ko   compatible "freenove,fnk0118c"
+ *       The MCU on the panel board at I2C 0x45. Its mask registers become a
+ *       GPIO controller and a backlight device. Bits used here: 0 AVDD,
+ *       1 LCD_RESET, 2 BL_EN, 4 IOVCC, 8/9 VCC.
+ *
+ *   panel-freenove-ek79007.ko     compatible "freenove,ek79007-7inch-c"
+ *       Enables vdd then avdd, pulses reset, then sends the EK79007 init
+ *       set. Timing 1024x600 at 51.7 MHz.
+ *
+ * Wiring:
+ *
+ *   SoC --- 2-lane MIPI DSI, video mode ---> EK79007 glass
+ *   SoC --- I2C ---+--- on-panel MCU @ 0x45 (supplies, reset, backlight)
+ *                  +--- GT911 touch     @ 0x5d or 0x14
+ *
+ * Build and install on the Pi:
+ *   dtc -@ -I dts -O dtb -o vc4-kms-dsi-freenove-panel-ek79007.dtbo \
+ *       vc4-kms-dsi-freenove-panel-ek79007-overlay.dts
+ *   sudo cp vc4-kms-dsi-freenove-panel-ek79007.dtbo /boot/firmware/overlays/
+ *   then in /boot/firmware/config.txt:
+ *     dtoverlay=vc4-kms-v3d
+ *     dtoverlay=vc4-kms-dsi-freenove-panel-ek79007
+ *   DSI1 is the default connector; add ",dsi0" for the DSI0 connector.
+ */
+
+/dts-v1/;
+/plugin/;
+
+/ {
+	compatible = "brcm,bcm2835";
+
+	i2c_frag: fragment@0 {
+		target = <&i2c_csi_dsi>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			panel_mcu: gpio@45 {
+				compatible = "freenove,fnk0118c";
+				reg = <0x45>;
+				gpio-controller;
+				#gpio-cells = <2>;
+				enable-gpios = <&panel_mcu 2 0>;
+			};
+
+			touch: goodix@5d {
+				compatible = "goodix,gt911";
+				reg = <0x5d>;
+				VDDIO-supply = <&panel_vdd>;
+				touchscreen-size-x = <1024>;
+				touchscreen-size-y = <600>;
+			};
+
+			touch_alt: goodix@14 {
+				compatible = "goodix,gt911";
+				reg = <0x14>;
+				VDDIO-supply = <&panel_vdd>;
+				touchscreen-size-x = <1024>;
+				touchscreen-size-y = <600>;
+			};
+		};
+	};
+
+	dsi_frag: fragment@1 {
+		target = <&dsi1>;
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			status = "okay";
+
+			port {
+				dsi_out: endpoint {
+					remote-endpoint = <&panel_in>;
+				};
+			};
+
+			panel: dsi_panel@0 {
+				reg = <0>;
+				compatible = "freenove,ek79007-7inch-c";
+				reset-gpios = <&panel_mcu 1 1>;	/* GPIO_ACTIVE_LOW */
+				vdd-supply = <&panel_vdd>;
+				avdd-supply = <&panel_avdd>;
+				backlight = <&panel_mcu>;
+
+				port {
+					panel_in: endpoint {
+						remote-endpoint = <&dsi_out>;
+					};
+				};
+			};
+		};
+	};
+
+	fragment@2 {
+		target = <&i2c0if>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@3 {
+		target = <&i2c0mux>;
+		__overlay__ {
+			status = "okay";
+		};
+	};
+
+	fragment@4 {
+		target-path = "/";
+		__overlay__ {
+			panel_vdd: fnk0118c_vdd@1 {
+				reg = <1>;
+				compatible = "regulator-fixed";
+				regulator-name = "fnk0118c_vdd_1";
+				gpio = <&panel_mcu 4 0>;	/* IOVCC, active high */
+				enable-active-high;
+				startup-delay-us = <20000>;
+			};
+
+			panel_avdd: fnk0118c_avdd@1 {
+				reg = <1>;
+				compatible = "regulator-fixed";
+				regulator-name = "fnk0118c_avdd_1";
+				gpio = <&panel_mcu 0 0>;	/* AVDD, active high */
+				enable-active-high;
+				startup-delay-us = <20000>;
+			};
+		};
+	};
+
+	__overrides__ {
+		fnk0118c = <&panel>, "compatible=freenove,ek79007-7inch-c";
+		dsi0 = <&dsi_frag>, "target:0=", <&dsi0>,
+		       <&i2c_frag>, "target:0=", <&i2c_csi_dsi0>,
+		       <&panel_vdd>, "reg:0=0",
+		       <&panel_vdd>, "regulator-name=fnk0118c_vdd_0",
+		       <&panel_avdd>, "reg:0=0",
+		       <&panel_avdd>, "regulator-name=fnk0118c_avdd_0";
+		dsi1 = <&dsi_frag>, "target:0=", <&dsi1>,
+		       <&i2c_frag>, "target:0=", <&i2c_csi_dsi>;
+		disable_touch = <&touch>, "status=disabled",
+				<&touch_alt>, "status=disabled";
+		rotation = <&panel>, "rotation:0";
+		invx = <&touch>, "touchscreen-inverted-x?",
+		       <&touch_alt>, "touchscreen-inverted-x?";
+		invy = <&touch>, "touchscreen-inverted-y?",
+		       <&touch_alt>, "touchscreen-inverted-y?";
+		swapxy = <&touch>, "touchscreen-swapped-x-y?",
+			 <&touch_alt>, "touchscreen-swapped-x-y?";
+		sizex = <&touch>, "touchscreen-size-x:0",
+			<&touch_alt>, "touchscreen-size-x:0";
+		sizey = <&touch>, "touchscreen-size-y:0",
+			<&touch_alt>, "touchscreen-size-y:0";
+	};
+};

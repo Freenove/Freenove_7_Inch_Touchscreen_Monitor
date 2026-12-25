@@ -74,7 +74,8 @@ from pathlib import Path
 
 # --- constants ---------------------------------------------------------------
 # --- how the panel shows up in config.txt; see readme.md "Configuring config.txt"
-PANEL_OVERLAY = "vc4-kms-dsi-freenove-panel"
+PANEL_OVERLAY = "vc4-kms-dsi-freenove-panel-ek79007"
+LEGACY_PANEL_OVERLAY = "vc4-kms-dsi-freenove-panel"
 # The KMS display stack is written vc4-kms-v3d and the firmware maps it onto the
 # board-specific variant, so vc4-kms-v3d-pi4 / -pi5 / -autoprobe count as set too.
 KMS_OVERLAY = "vc4-kms-v3d"
@@ -126,8 +127,9 @@ BUILD_META = ("modules.order", "Module.symvers")
 # build.sh option: deploy what build/ already holds, compile nothing, install no
 # package. Used when the build directory is complete and current.
 INSTALL_ONLY_FLAG = "--install-only"
-OVERLAY_DTS = "vc4-kms-dsi-freenove-panel.dts"
-OVERLAY_DTBO = "vc4-kms-dsi-freenove-panel.dtbo"
+OVERLAY_DTS = "vc4-kms-dsi-freenove-panel-ek79007-overlay.dts"
+OVERLAY_DTBO = "vc4-kms-dsi-freenove-panel-ek79007.dtbo"
+LEGACY_OVERLAY_DTBO = "vc4-kms-dsi-freenove-panel.dtbo"
 
 # --- panel overlay tunables (screen + touch) ---------------------------------
 # The individual flags --rotation/--swapxy/--invx/--invy/--sizex/--sizey set a
@@ -139,8 +141,8 @@ ROTATION_CHOICES = ("0", "90", "180", "270")
 TOUCH_FLAG_KEYS = ("swapxy", "invx", "invy")
 # .dts defaults, shown by the read-only query when config.txt does not set them.
 DEFAULT_ROTATION = "0"
-DEFAULT_SIZEX = "800"
-DEFAULT_SIZEY = "480"
+DEFAULT_SIZEX = "1024"
+DEFAULT_SIZEY = "600"
 
 RUN_TIME = time.strftime("%Y-%m-%d %H:%M:%S")
 WIDTH = 64
@@ -446,7 +448,12 @@ class DtoverlayLine:
 
     @property
     def is_conflict(self) -> bool:
-        return self.name.startswith(CONFLICT_OVERLAYS)
+        # Exact match for the previous Freenove overlay name: startswith()
+        # would also catch the current vc4-kms-dsi-freenove-panel-ek79007.
+        return (
+            self.name == LEGACY_PANEL_OVERLAY
+            or self.name.startswith(CONFLICT_OVERLAYS)
+        )
 
     @property
     def interfaces(self) -> set[str]:
@@ -831,7 +838,11 @@ class ConfigFile:
             "[all] header keeps these lines out of a board-specific section",
             "that a previous section in this file might have opened.",
         )
-        panel_index = {entry.index for entry in self.entries if entry.is_panel}
+        panel_index = {
+            entry.index
+            for entry in self.entries
+            if entry.is_panel or entry.name == LEGACY_PANEL_OVERLAY
+        }
         kept: list[str] = []
         report: list[str] = []
         for index, line in enumerate(self.lines):
@@ -996,7 +1007,7 @@ class TouchGuard:
     """Deploy and enable the GT911 cold-boot range guard as a boot oneshot.
 
     This is a fallback, not the primary fix: once the kernel/overlay raises
-    IOVCC before the touch probes, the guard reads the correct 800x480 range at
+    IOVCC before the touch probes, the guard reads the correct 1024x600 range at
     boot and does nothing. It only re-binds the touch driver when a cold boot
     left the GT911 on its 4096 power-on default (coordinates fine, mapping
     wrong). Two files go in, both root-owned:
@@ -1426,12 +1437,18 @@ class Installer:
                 )
 
     def remove_overlay(self) -> None:
+        names = (OVERLAY_DTBO, LEGACY_OVERLAY_DTBO)
         candidates = [
-            Path(base) / "overlays" / OVERLAY_DTBO for base in ("/boot/firmware", "/boot")
+            Path(base) / "overlays" / name
+            for base in ("/boot/firmware", "/boot")
+            for name in names
         ]
         found = [path for path in candidates if path.is_file()]
         if not found:
-            print(f"No {OVERLAY_DTBO} under /boot/firmware/overlays or /boot/overlays.")
+            print(
+                f"No {OVERLAY_DTBO} or {LEGACY_OVERLAY_DTBO} under "
+                "/boot/firmware/overlays or /boot/overlays."
+            )
             return
         for path in found:
             status = Console.command(SUDO + ["rm", "-f", str(path)])
@@ -1460,7 +1477,7 @@ class Installer:
         print("The overlay takes effect after a reboot: sudo reboot")
         print("After the reboot, check the result with:")
         print("  dmesg | grep -iE 'dsi|panel|freenove|goodix'")
-        print("  lsmod | grep -E 'panel|regulator'")
+        print("  lsmod | grep -E 'panel-freenove-ek79007|freenove-panel-regulator'")
         print("  cat /sys/class/drm/card*-*/status")
         print("  ls /sys/class/backlight/")
 
