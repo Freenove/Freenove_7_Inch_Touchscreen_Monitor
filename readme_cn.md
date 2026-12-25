@@ -1,6 +1,100 @@
-# Freenove 7inch-C DSI 屏 —— `install.py` 使用说明
+## Freenove_7_Inch_Touchscreen_Monitor
 
-Read this in other languages: [English](readme.md) | [简体中文](readme_cn.md)
+适用于树莓派 5 的 7 英寸 MIPI-DSI 电容触摸显示器。
+
+其他语言版本: [English](readme.md) | [简体中文](readme_cn.md)
+
+本显示器为 7.0 英寸、1024×600 触摸屏。请将其连接到树莓派 5 的 DSI 接口。套件不含树莓派。
+
+> Raspberry Pi® 是 Raspberry Pi Foundation 的商标 (https://www.raspberrypi.org/)。
+
+> 使用本产品前，请仔细阅读用户手册，并按手册操作。
+
+### 下载
+
+* **在控制台 / 终端使用 git 命令**
+
+    运行以下命令下载本仓库的全部文件。
+
+    `git clone --depth 1 https://github.com/Freenove/Freenove_7_Inch_Touchscreen_Monitor.git`
+
+* **在浏览器中手动下载**
+
+    点击绿色的 "Code" 按钮，然后在弹出窗口中点击 "Download ZIP"。  
+    请勿点击 "Open with GitHub Desktop"，否则会引导安装 GitHub 软件。
+
+> 如遇任何困难，请联系我们的技术团队获取帮助。
+
+### 使用
+
+1. 按上述方法下载文件。
+2. 如果下载的是 zip 文件，请先解压。
+3. 请从 "Tutorial.pdf" 开始。
+4. `install.py` 的驱动安装说明见下文。
+
+### 支持
+
+Freenove 提供免费、及时的客户支持，包括但不限于：
+
+* 产品质量问题
+* 产品使用问题
+* 学习与创作相关问题
+* 意见与建议
+* 想法与思路
+
+请发送邮件至：
+
+[support@freenove.com](mailto:support@freenove.com)
+
+我们将在一个工作日内回复。
+
+### 购买
+
+请访问以下页面购买我们的产品：
+
+http://freenove.com/store
+
+企业客户请通过以下邮箱联系我们：
+
+[sale@freenove.com](mailto:sale@freenove.com)
+
+### 关于
+
+Freenove 提供开源电子产品与服务。
+
+Freenove 致力于帮助客户学习编程与电子知识，快速实现产品原型，发挥创意并推出创新产品。我们的服务包括：
+
+* 用于学习编程与电子的套件
+* 兼容 Arduino®、Raspberry Pi®、micro:bit® 等平台的套件
+* 机器人、智能小车、无人机等套件
+* 元器件、模块与工具
+* 设计与定制
+
+了解更多信息或获取最新动态，请访问我们的网站：
+
+http://www.freenove.com
+
+### 版权
+
+本仓库中的所有文件均按 [知识共享 署名-非商业性使用-相同方式共享 3.0 未本地化版本许可协议](http://creativecommons.org/licenses/by-nc-sa/3.0/) 发布。
+你可以在本仓库中找到该许可协议的副本。
+
+![markdown](https://i.creativecommons.org/l/by-nc-sa/3.0/88x31.png)
+
+> 这意味着你可以在自己的衍生作品中部分或完整地使用这些文件，但不得用于商业用途。
+
+Freenove® 品牌与标识是 Freenove Creative Technology Co., Ltd. 的商标，未经许可不得使用。
+
+本仓库中出现的其他注册商标及其所有者：
+
+Arduino® 是 Arduino LLC 的商标 (https://www.arduino.cc/)。  
+Raspberry Pi® 是 Raspberry Pi Foundation 的商标 (https://www.raspberrypi.org/)。  
+micro:bit® 是 Micro:bit Educational Foundation 的商标 (https://www.microbit.org/)。  
+Espressif® 是 Espressif Systems (Shanghai) Co.Ltd 的商标 (https://www.espressif.com/)。
+
+---
+
+# Freenove 7inch-C DSI 屏 —— `install.py` 使用说明
 
 `install.py` 是在树莓派 5 上安装 Freenove 7-DSI-TOUCH-C 屏驱动（EK79007 玻璃，
 1024x600）的一键前端脚本。
